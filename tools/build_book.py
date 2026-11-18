@@ -11,6 +11,12 @@
 import json, os, re, collections, subprocess, sys, time
 import pymupdf
 
+try:
+    sys.stdout.reconfigure(errors="replace")
+    sys.stderr.reconfigure(errors="replace")
+except Exception:
+    pass
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, 'config.json')
 DATA = os.path.join(ROOT, 'data')
@@ -631,9 +637,12 @@ def merge_problem_paragraphs(paras, items):
 
 
 def main():
+    t0 = time.time()
+    print('正在检测正文字体（扫描 PDF 前部，可能需要几十秒）...', flush=True)
     doc = pymupdf.open(BOOK)
     BODY_FONT[0] = detect_body_font(doc)
-    print('body font:', BODY_FONT[0])
+    print('body font:', BODY_FONT[0], flush=True)
+    print('正在解析目录和章节结构...', flush=True)
     toc = [[lvl, norm(t).replace('\r', '').strip(), p] for lvl, t, p in doc.get_toc(simple=True)]
     offset = 0
 
@@ -696,6 +705,8 @@ def main():
                 ch['problems']['endPage'] = ch['endPage']
                 ch['endPage'] = ch['problems']['page'] - 1
 
+    total_sections = sum(len(ch['sections']) for prt in parts for ch in prt['chapters'])
+    done_sections = 0
     index = {'title': 'Fundamentals of Power Electronics',
              'edition': '3rd Edition',
              'author': 'Robert W. Erickson, Dragan Maksimović',
@@ -732,11 +743,14 @@ def main():
                     json.dump({'id': s['id'], 'text': txt, 'paras': paras, 'items': items},
                               f, ensure_ascii=False)
                 total += len(txt)
+                done_sections += 1
+                print('  已处理 %s %s (%d/%d)' % (s['num'], s['title'][:28], done_sections, total_sections), flush=True)
                 cj['sections'].append({'id': s['id'], 'num': s['num'], 'title': s['title'],
                                        'page': (ch['page'] if si == 0 else s['page']),
                                        'bookPage': (ch['bookPage'] if si == 0 else s['bookPage']),
                                        'endPage': s['endPage'], 'chars': len(txt)})
             if ch['problems']:
+                print('  正在处理第 %s 章习题...' % ch['num'], flush=True)
                 cj['probsPage'] = ch['problems']['page']
                 cj['probsBookPage'] = ch['problems']['bookPage']
                 paras, p_items = build_section(doc, ch['problems']['page'], ch['problems']['endPage'],
@@ -767,7 +781,8 @@ def main():
     with open(os.path.join(DATA, '_build_report.json'), 'w', encoding='utf-8') as f:
         json.dump(report, f, ensure_ascii=False, indent=1)
 
-    print('chapters:', len(chapters), 'total chars:', total, 'figure blocks:', n_img)
+    print('教材数据构建完成：%d 章 / %d 字符 / 用时 %.1f 秒' % (len(chapters), total, time.time() - t0), flush=True)
+    print('chapters:', len(chapters), 'total chars:', total, 'figure blocks:', n_img, flush=True)
     for prt in index['parts']:
         print('==', prt['title'], [c['num'] for c in prt['chapters']])
 
