@@ -18,6 +18,7 @@ import sys
 import time
 from pathlib import Path
 
+DATA_VERSION = 'figure-fix-20261118'
 ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
 sys.path.insert(0, str(ROOT))
@@ -83,7 +84,16 @@ def single_book_ready() -> bool:
     try:
         with open(p, encoding="utf-8") as f:
             data = json.load(f)
-        return bool(data.get("parts"))
+        if not data.get("parts"):
+            return False
+        marker = ROOT / "data" / "_build_version.txt"
+        expected = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+        if expected == DATA_VERSION:
+            return True
+        # 数据由旧版提取器生成：只有还能重新构建时才强制更新一次。
+        if (ROOT / "book.pdf").is_file() or (ROOT / "config.json").is_file():
+            return False
+        return True
     except Exception:
         return False
 

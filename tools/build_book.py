@@ -19,6 +19,7 @@ except Exception:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, 'config.json')
+BUILD_VERSION = 'figure-fix-20261118'
 DATA = os.path.join(ROOT, 'data')
 SEC = os.path.join(DATA, 'sections')
 os.makedirs(SEC, exist_ok=True)
@@ -87,7 +88,7 @@ def classify(t: str, font=None) -> str:
     """h=标题, f=图表/公式碎片, a=正文段落"""
     if re.fullmatch(r'problems?', t.strip(), re.I):
         return 'h'
-    if CAP_RE.match(t) and len(t) <= 220:
+    if CAP_RE.match(t) and len(t) <= 500:
         return 'f'
     if HEAD_RE.match(t) and 6 <= len(t) <= 170 and len(LOWER_RE.findall(t)) >= 3:
         return 'h'
@@ -269,6 +270,30 @@ def band_rect(run, drawings, prev_b, next_b, page_w):
     return [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)]
 
 
+def band_rect_all(run, drawings, prev_b, next_b, page_w):
+    """图注与它所属的整簇矢量图元合并（不受图注上下 25pt 限制）。"""
+    xs, ys = [], []
+    for b in run:
+        xs += [b['x0'], b['x1']]
+        ys += [b['y0'], b['y1']]
+    for (dx0, dy0, dx1, dy1) in drawings:
+        xs += [dx0, dx1]
+        ys += [dy0, dy1]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    pad = 3
+    x0 = max(36, x0 - pad)
+    x1 = min(page_w - 36, x1 + pad)
+    y0 = max(42, y0 - pad)
+    y1 = y1 + pad
+    if prev_b and prev_b['y1'] <= y0 + 8 and prev_b['x1'] > x0 - 2 and prev_b['x0'] < x1 + 2:
+        y0 = max(y0, prev_b['y1'] + 1)
+    if next_b and next_b['y0'] >= y1 - 8 and next_b['x1'] > x0 - 2 and next_b['x0'] < x1 + 2:
+        y1 = min(y1, next_b['y0'] - 1)
+    if y1 - y0 < 10 or x1 - x0 < 40:
+        return None
+    return [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)]
+
+
 def detect_body_font(doc, start=10, end=80):
     cnt = collections.Counter()
     for p in range(start, min(end, len(doc)) + 1):
@@ -337,6 +362,45 @@ def heading_index(blocks, num):
     return None
 
 
+def _caption_number(text):
+    """返回图注编号（如 7.4）；不是图注返回空字符串。"""
+    m = re.match(r'^(?:Fig\.?|Figure|Table)\s*(\d+(?:\.\d+)?)\b', text or '', re.I)
+    return m.group(1) if m else ''
+
+
+def _caption_groups(run):
+    """连续 f 块里如果有多个图注，按图注拆开，避免上下两幅图被裁成一张。"""
+    groups, cur = [], []
+    for block in run:
+        if CAP_RE.match(block.get('t', '')) and cur:
+            groups.append(cur)
+            cur = [block]
+        else:
+            cur.append(block)
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def _drawing_clusters(drawings, gap=20):
+    """按纵向间距把矢量图元聚成簇；同一幅图的零散线条不会被分到相邻图注。"""
+    if not drawings:
+        return []
+    ordered = sorted(drawings, key=lambda d: (d[1], d[3]))
+    clusters, cur = [], [ordered[0]]
+    cur_y1 = ordered[0][3]
+    for d in ordered[1:]:
+        if d[1] <= cur_y1 + gap:
+            cur.append(d)
+            cur_y1 = max(cur_y1, d[3])
+        else:
+            clusters.append(cur)
+            cur = [d]
+            cur_y1 = d[3]
+    clusters.append(cur)
+    return clusters
+
+
 def build_section(doc, a, b, start_num=None, end_num=None, keep_prefix=True, intro_as_content=False):
     paras, items = [], []
     started = start_num is None
@@ -397,19 +461,55 @@ def build_section(doc, a, b, start_num=None, end_num=None, keep_prefix=True, int
             next_b = blks[j] if j < len(blks) else None
             near = _near_drawings(run, drawings)
             if near:
-                # 有矢量图：整段（含图注）作为一张图片
-                rect = band_rect(run, drawings, prev_b, next_b, w)
-                it = _img_item(p, rect)
-                if it:
-                    paras.extend(x['t'] for x in run)
-                    items.append(it)
-                elif rect is None:
-                    for x in run:
-                        paras.append(x['t'])
-                        if not re.fullmatch(r'\d{1,3}', x['t'].strip()):
-                            items.append({'t': 'p', 'i': len(paras) - 1})
+                long_caption = any(len(x.get('t', '')) > 220 and CAP_RE.match(x.get('t', '')) for x in run)
+                if not long_caption:
+                    # 普通图注/公式：保持原有裁剪逻辑，避免影响其它正常图片
+                    rect = band_rect(run, drawings, prev_b, next_b, w)
+                    it = _img_item(p, rect)
+                    if it:
+                        paras.extend(x['t'] for x in run)
+                        items.append(it)
+                    elif rect is None:
+                        for x in run:
+                            paras.append(x['t'])
+                            if not re.fullmatch(r'\d{1,3}', x['t'].strip()):
+                                items.append({'t': 'p', 'i': len(paras) - 1})
+                    else:
+                        paras.extend(x['t'] for x in run)   # 太小的装饰，不显示
                 else:
-                    paras.extend(x['t'] for x in run)   # 太小的装饰，不显示
+                    # 长图注（如 Fig. 7.4 的多行说明）经常被误判成正文；
+                    # 这里只对含长图注的连续块做拆分，并与所属矢量图簇配对。
+                    groups = _caption_groups(run)
+                    anchors = [(g[0]['y0'] + g[-1]['y1']) / 2.0 for g in groups]
+                    drawing_groups = [[] for _ in groups]
+                    for cluster in _drawing_clusters(drawings):
+                        cy0 = min(d[1] for d in cluster)
+                        cy1 = max(d[3] for d in cluster)
+                        mid = (cy0 + cy1) / 2.0
+                        di = min(range(len(anchors)), key=lambda k: abs(anchors[k] - mid))
+                        drawing_groups[di].extend(cluster)
+                    for gi, g in enumerate(groups):
+                        g_prev = prev_b if gi == 0 else groups[gi - 1][-1]
+                        g_next = next_b if gi == len(groups) - 1 else groups[gi + 1][0]
+                        has_caption = any(CAP_RE.match(x.get('t', '')) for x in g)
+                        if has_caption:
+                            rect = band_rect_all(g, drawing_groups[gi], g_prev, g_next, w)
+                        else:
+                            rect = band_rect(g, drawing_groups[gi], g_prev, g_next, w)
+                        it = _img_item(p, rect)
+                        if it:
+                            fig = _caption_number(g[0].get('t', ''))
+                            if fig:
+                                it['fig'] = fig
+                            paras.extend(x['t'] for x in g)
+                            items.append(it)
+                        elif rect is None:
+                            for x in g:
+                                paras.append(x['t'])
+                                if not re.fullmatch(r'\d{1,3}', x['t'].strip()):
+                                    items.append({'t': 'p', 'i': len(paras) - 1})
+                        else:
+                            paras.extend(x['t'] for x in g)   # 太小的装饰，不显示
             else:
                 # 纯文字：数字/页码之类的孤立碎片直接丢掉
                 if letters == 0:
@@ -513,6 +613,8 @@ def _dedup_imgs(items, ratio=0.35):
                 if (o['t'] != 'img' or o['page'] != it['page']
                         or o.get('kind') != it.get('kind')):
                     continue
+                if (o.get('fig') or it.get('fig')) and o.get('fig') != it.get('fig'):
+                    continue
                 a = (o['x0'], o['y0'], o['x1'], o['y1'])
                 b = (it['x0'], it['y0'], it['x1'], it['y1'])
                 if _inter(a, b) > ratio * min(_area(a), _area(b)):
@@ -534,6 +636,9 @@ def _merge_items(items, gap=30):
                 and out[-1].get('kind') == it.get('kind')
                 and out[-1]['page'] == it['page']):
             a, b = out[-1], it
+            if ((a.get('fig') or b.get('fig')) and a.get('fig') != b.get('fig')):
+                out.append(it)
+                continue
             if (a['y0'] <= b['y1'] + gap and b['y0'] <= a['y1'] + gap
                     and a['x0'] < b['x1'] and b['x0'] < a['x1']):
                 a['x0'] = min(a['x0'], b['x0'])
@@ -768,6 +873,8 @@ def main():
 
     with open(os.path.join(DATA, 'book.json'), 'w', encoding='utf-8') as f:
         json.dump(index, f, ensure_ascii=False, indent=1)
+    with open(os.path.join(DATA, '_build_version.txt'), 'w', encoding='utf-8') as f:
+        f.write(BUILD_VERSION + '\n')
 
     # 构建报告：供回归校验做"本次 vs 上次"对比
     report = {'generatedAt': time.strftime('%Y-%m-%d %H:%M:%S'),
