@@ -11,6 +11,7 @@ import json
 import mimetypes
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -193,6 +194,9 @@ def band_jpeg(n, x0, y0, x1, y1, dpi=170):
 
 # ---------------------------------------------------------------- data helpers
 _book_cache = {}
+REBUILD = {'proc': None, 'fh': None, 'started': 0.0,
+           'log': os.path.join(DATA, '_rebuild.log')}
+
 
 
 def book_index():
@@ -369,6 +373,32 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'ok': True, 'pages': pages, 'pdf': PDF_PATH,
                                 'pdfExists': os.path.exists(PDF_PATH)})
                 return
+            if path == '/api/rebuild/status':
+                proc = REBUILD.get('proc')
+                running = bool(proc and proc.poll() is None)
+                if proc and not running and REBUILD.get('fh'):
+                    try:
+                        REBUILD['fh'].close()
+                    except Exception:
+                        pass
+                    REBUILD['fh'] = None
+                rc = None if (proc is None or running) else proc.returncode
+                if rc == 0:
+                    _book_cache.clear()
+                tail = ''
+                try:
+                    with open(REBUILD['log'], encoding='utf-8', errors='replace') as fh:
+                        tail = fh.read()[-6000:]
+                except Exception:
+                    pass
+                self.send_json({
+                    'running': running,
+                    'returncode': rc,
+                    'ok': (rc == 0) if rc is not None else None,
+                    'tail': tail,
+                    'elapsed': round(time.time() - REBUILD['started'], 1) if REBUILD.get('started') else 0,
+                })
+                return
             if path == '/api/book':
                 self.send_json(book_index())
                 return
@@ -466,6 +496,38 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
+        if u.path == '/api/rebuild':
+            proc = REBUILD.get('proc')
+            if proc and proc.poll() is None:
+                self.send_json({'error': '正在构建，请稍候'}, 409)
+                return
+            if not (os.path.exists(PDF_PATH) or os.path.exists(os.path.join(ROOT, 'config.json'))):
+                self.send_json({'error': '没有找到 book.pdf 或 config.json，无法构建'}, 400)
+                return
+            script = os.path.join(ROOT, 'tools', 'build_book.py')
+            if not os.path.isfile(script):
+                self.send_json({'error': '缺少 tools/build_book.py'}, 400)
+                return
+            try:
+                logf = open(REBUILD['log'], 'w', encoding='utf-8', errors='replace')
+                env = dict(os.environ)
+                env['PYTHONIOENCODING'] = 'utf-8'
+                env['PYTHONUTF8'] = '1'
+                cmd = [sys.executable, '-X', 'utf8', script]
+                # 通用学习台需要 --all；单教材版不需要参数
+                if os.path.isfile(os.path.join(ROOT, 'tools', 'add_book.py')):
+                    cmd.append('--all')
+                proc = subprocess.Popen(
+                    cmd, cwd=ROOT, stdout=logf, stderr=subprocess.STDOUT, env=env,
+                )
+            except Exception as e:
+                self.send_json({'error': '启动构建失败: %s' % e}, 500)
+                return
+            REBUILD['proc'] = proc
+            REBUILD['fh'] = logf
+            REBUILD['started'] = time.time()
+            self.send_json({'ok': True, 'started': True, 'log': REBUILD['log']})
+            return
         if u.path == '/api/backup':
             try:
                 length = int(self.headers.get('Content-Length') or 0)

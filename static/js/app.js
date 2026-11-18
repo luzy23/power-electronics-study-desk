@@ -2743,6 +2743,7 @@
     const th = $('#cfgTheme');
     if (th) th.value = S.ui.theme || 'light';
     refreshBackupInfo();
+    refreshRebuildInfo();
     $('#cfgProvider').value = /deepseek/i.test(c.baseUrl) ? 'deepseek' : (/openai\.com/i.test(c.baseUrl) ? 'openai' : 'custom');
     $('#testResult').textContent = '';
     $('#testResult').className = 'test-result';
@@ -2883,6 +2884,68 @@
     updateStatusPill();
     toast('设置已保存');
     $('#modal').classList.add('hidden');
+  }
+
+  let rebuildTimer = null;
+  async function refreshRebuildInfo() {
+    const el = $('#rebuildInfo');
+    if (!el) return;
+    try {
+      const r = await fetch('/api/rebuild/status');
+      const j = await r.json();
+      if (j.running) {
+        const last = String(j.tail || '').trim().split('\n').filter(Boolean).pop() || '正在处理…';
+        el.textContent = '构建中 ' + Math.round(j.elapsed || 0) + 's：' + last;
+        return true;
+      }
+      if (j.ok === true) {
+        el.textContent = '上次构建成功。修改提取规则或更换 PDF 后可再次重建。';
+      } else if (j.ok === false) {
+        const last = String(j.tail || '').trim().split('\n').filter(Boolean).pop() || '构建失败';
+        el.textContent = '上次构建失败：' + last;
+      }
+      return false;
+    } catch (e) {
+      el.textContent = '无法连接本地服务，不能重建。';
+      return false;
+    }
+  }
+
+  async function startRebuild() {
+    const btn = $('#btnRebuild');
+    const info = $('#rebuildInfo');
+    if (!confirm('重新构建教材数据？\n\n会重新从 PDF 提取章节、图表和习题，通常需要 1–5 分钟。\n已有学习记录/笔记不会受影响。')) return;
+    btn.disabled = true;
+    if (info) info.textContent = '正在启动构建…';
+    try {
+      const r = await fetch('/api/rebuild', { method: 'POST' });
+      const j = await r.json();
+      if (!r.ok || !j.started) {
+        if (info) info.textContent = '构建未启动：' + (j.error || '未知错误');
+        btn.disabled = false;
+        return;
+      }
+      const poll = async () => {
+        const running = await refreshRebuildInfo();
+        if (running) {
+          rebuildTimer = setTimeout(poll, 1200);
+        } else {
+          btn.disabled = false;
+          const r2 = await fetch('/api/rebuild/status');
+          const j2 = await r2.json();
+          if (j2.ok) {
+            toast('教材数据重建完成，正在刷新…');
+            setTimeout(() => location.reload(), 900);
+          } else {
+            toast('构建失败，请查看设置里的提示');
+          }
+        }
+      };
+      rebuildTimer = setTimeout(poll, 1200);
+    } catch (e) {
+      if (info) info.textContent = '构建请求失败：' + e.message;
+      btn.disabled = false;
+    }
   }
 
   async function testApi() {
@@ -3825,6 +3888,7 @@
       if (viewBtn) { showView(viewBtn.dataset.view); return; }
       if (e.target.closest('#btnSettings')) { openSettings(); return; }
       if (e.target.closest('#btnTheme')) { cycleTheme(); return; }
+      if (e.target.closest('#btnRebuild')) { startRebuild(); return; }
       if (e.target.closest('#btnBackupNow')) {
         doAutoBackup('manual').then(r => { if (r) toast('已备份到 backups/ 目录'); refreshBackupInfo(); });
         return;
