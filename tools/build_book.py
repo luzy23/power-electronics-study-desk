@@ -19,7 +19,7 @@ except Exception:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, 'config.json')
-BUILD_VERSION = 'figure-fix-20261118'
+BUILD_VERSION = 'figure-fix-20261119'
 DATA = os.path.join(ROOT, 'data')
 SEC = os.path.join(DATA, 'sections')
 os.makedirs(SEC, exist_ok=True)
@@ -90,6 +90,8 @@ def classify(t: str, font=None) -> str:
         return 'h'
     if CAP_RE.match(t) and len(t) <= 500:
         return 'f'
+    if HEAD_RE.match(t) and re.search(r'[=<>≤≥]', t):
+        return 'f'   # “1  R = d f(v)” 这类公式不是章节标题
     if HEAD_RE.match(t) and 6 <= len(t) <= 170 and len(LOWER_RE.findall(t)) >= 3:
         return 'h'
     # 图表里的标签用的是另一套字体；但带句号的完整句子仍按正文处理
@@ -401,6 +403,37 @@ def _drawing_clusters(drawings, gap=20):
     return clusters
 
 
+def _upper_figure_drawings(run, drawings):
+    """只取图注上方、且与图注相邻的连续矢量簇。
+    用于 Fig. 7.18 这类图注在整幅图下方的多面板图；
+    不会把页面其它位置的图/公式一起并进来。
+    """
+    caption = next((b for b in run if CAP_RE.match(b.get('t', ''))), None)
+    if not caption or not drawings:
+        return []
+    clusters = _drawing_clusters(drawings)
+    above = []
+    for c in clusters:
+        if max(d[3] for d in c) <= caption['y0'] + 4:
+            above.append(c)
+    if not above:
+        return []
+    above.sort(key=lambda c: max(d[3] for d in c))
+    chosen = [above[-1]]
+    for c in reversed(above[:-1]):
+        gap = min(d[1] for cl in chosen for d in cl) - max(d[3] for d in c)
+        if gap <= 60:
+            chosen.append(c)
+        else:
+            break
+    flat = [d for c in chosen for d in c]
+    if not flat:
+        return []
+    height = max(d[3] for d in flat) - min(d[1] for d in flat)
+    # 只处理多面板大图（Fig. 7.18 这类）；单面板/小公式保持旧逻辑
+    return flat if len(chosen) >= 2 and height >= 120 else []
+
+
 def build_section(doc, a, b, start_num=None, end_num=None, keep_prefix=True, intro_as_content=False):
     paras, items = [], []
     started = start_num is None
@@ -461,8 +494,11 @@ def build_section(doc, a, b, start_num=None, end_num=None, keep_prefix=True, int
             next_b = blks[j] if j < len(blks) else None
             near = _near_drawings(run, drawings)
             if near:
-                long_caption = any(len(x.get('t', '')) > 220 and CAP_RE.match(x.get('t', '')) for x in run)
-                if not long_caption:
+                caption_blocks = [x for x in run if CAP_RE.match(x.get('t', ''))]
+                long_caption = any(len(x.get('t', '')) > 220 for x in caption_blocks)
+                single_caption = len(caption_blocks) == 1
+                upper_single = _upper_figure_drawings(run, drawings) if single_caption else []
+                if not long_caption and not upper_single:
                     # 普通图注/公式：保持原有裁剪逻辑，避免影响其它正常图片
                     rect = band_rect(run, drawings, prev_b, next_b, w)
                     it = _img_item(p, rect)
@@ -477,17 +513,20 @@ def build_section(doc, a, b, start_num=None, end_num=None, keep_prefix=True, int
                     else:
                         paras.extend(x['t'] for x in run)   # 太小的装饰，不显示
                 else:
-                    # 长图注（如 Fig. 7.4 的多行说明）经常被误判成正文；
-                    # 这里只对含长图注的连续块做拆分，并与所属矢量图簇配对。
-                    groups = _caption_groups(run)
+                    # 长图注（如 Fig. 7.4 的多行说明）或单图注（Fig. 7.18）
+                    # 与所属矢量图簇配对；长图注按多个图注拆分，单图注不拆。
+                    groups = [run] if single_caption else _caption_groups(run)
                     anchors = [(g[0]['y0'] + g[-1]['y1']) / 2.0 for g in groups]
                     drawing_groups = [[] for _ in groups]
-                    for cluster in _drawing_clusters(drawings):
-                        cy0 = min(d[1] for d in cluster)
-                        cy1 = max(d[3] for d in cluster)
-                        mid = (cy0 + cy1) / 2.0
-                        di = min(range(len(anchors)), key=lambda k: abs(anchors[k] - mid))
-                        drawing_groups[di].extend(cluster)
+                    if single_caption and upper_single:
+                        drawing_groups[0] = upper_single
+                    else:
+                        for cluster in _drawing_clusters(drawings):
+                            cy0 = min(d[1] for d in cluster)
+                            cy1 = max(d[3] for d in cluster)
+                            mid = (cy0 + cy1) / 2.0
+                            di = min(range(len(anchors)), key=lambda k: abs(anchors[k] - mid))
+                            drawing_groups[di].extend(cluster)
                     for gi, g in enumerate(groups):
                         g_prev = prev_b if gi == 0 else groups[gi - 1][-1]
                         g_next = next_b if gi == len(groups) - 1 else groups[gi + 1][0]
@@ -613,7 +652,7 @@ def _dedup_imgs(items, ratio=0.35):
                 if (o['t'] != 'img' or o['page'] != it['page']
                         or o.get('kind') != it.get('kind')):
                     continue
-                if (o.get('fig') or it.get('fig')) and o.get('fig') != it.get('fig'):
+                if o.get('fig') and it.get('fig') and o.get('fig') != it.get('fig'):
                     continue
                 a = (o['x0'], o['y0'], o['x1'], o['y1'])
                 b = (it['x0'], it['y0'], it['x1'], it['y1'])
@@ -636,7 +675,7 @@ def _merge_items(items, gap=30):
                 and out[-1].get('kind') == it.get('kind')
                 and out[-1]['page'] == it['page']):
             a, b = out[-1], it
-            if ((a.get('fig') or b.get('fig')) and a.get('fig') != b.get('fig')):
+            if a.get('fig') and b.get('fig') and a.get('fig') != b.get('fig'):
                 out.append(it)
                 continue
             if (a['y0'] <= b['y1'] + gap and b['y0'] <= a['y1'] + gap
