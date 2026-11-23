@@ -19,7 +19,7 @@ except Exception:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, 'config.json')
-BUILD_VERSION = 'figure-fix-20261119'
+BUILD_VERSION = 'figure-fix-20261123'
 DATA = os.path.join(ROOT, 'data')
 SEC = os.path.join(DATA, 'sections')
 os.makedirs(SEC, exist_ok=True)
@@ -88,6 +88,9 @@ def classify(t: str, font=None) -> str:
     """h=标题, f=图表/公式碎片, a=正文段落"""
     if re.fullmatch(r'problems?', t.strip(), re.I):
         return 'h'
+    # 公式块可能以分母/微分符号开头，末尾才是 (7.120)；不要按正文处理
+    if re.search(r'[=<>≤≥]', t) and re.search(r'\(\d+(?:\.\d+)?\)\s*$', t):
+        return 'f'
     if CAP_RE.match(t) and len(t) <= 500:
         return 'f'
     if HEAD_RE.match(t) and re.search(r'[=<>≤≥]', t):
