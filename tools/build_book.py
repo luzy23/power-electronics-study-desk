@@ -19,7 +19,7 @@ except Exception:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, 'config.json')
-BUILD_VERSION = 'figure-fix-20261123'
+BUILD_VERSION = 'figure-fix-20261125c'
 DATA = os.path.join(ROOT, 'data')
 SEC = os.path.join(DATA, 'sections')
 os.makedirs(SEC, exist_ok=True)
@@ -316,6 +316,16 @@ def _run_bbox(run):
     return min(xs), min(ys), max(xs), max(ys)
 
 
+def _axis_ticks(text):
+    """判断是否是图里的坐标轴刻度串（如 1 MHz 100 kHz 10 kHz 1 kHz 100 Hz）。"""
+    t = (text or '').strip()
+    if not t or len(t) > 140 or re.search(r'[.!?;:]', t):
+        return False
+    return bool(re.fullmatch(
+        r'(?:\d+(?:\.\d+)?\s*(?:[kKmM]?Hz|[kKmM]?Ω|dB|[munµ]?s)\s*)+', t, re.I
+    ))
+
+
 def _near_drawings(run, drawings):
     x0, y0, x1, y1 = _run_bbox(run)
     out = []
@@ -460,6 +470,16 @@ def build_section(doc, a, b, start_num=None, end_num=None, keep_prefix=True, int
                 emitted_tables.add(ti)
 
         kinds = [classify(x['t'], x.get('font')) for x in blks]
+        # 图内坐标轴刻度（如 “1 MHz 100 kHz 10 kHz...”）可能被标题正则误判成 h；
+        # 字体不是正文字体、且紧贴矢量图元时，回到图块，避免横轴被抽成正文。
+        for bi, blk in enumerate(blks):
+            if (kinds[bi] in ('h', 'a') and _axis_ticks(blk.get('t', ''))
+                    and _near_drawings([blk], drawings)):
+                kinds[bi] = 'f'
+            elif (kinds[bi] == 'h' and blk.get('font')
+                    and BODY_FONT[0] and blk['font'] != BODY_FONT[0]
+                    and _near_drawings([blk], drawings)):
+                kinds[bi] = 'f'
         # 表格内部文字不再逐块显示；表格题注强制按正文显示，避免被当成公式图。
         for bi, blk in enumerate(blks):
             box = (blk['x0'], blk['y0'], blk['x1'], blk['y1'])
@@ -472,6 +492,23 @@ def build_section(doc, a, b, start_num=None, end_num=None, keep_prefix=True, int
         i = 0
         while i < len(blks):
             flush_tables(blks[i]['y0'])
+            # 轴刻度常作为单独文本块紧跟在图下方（有时图元不在 25pt 内），
+            # 直接补进上一张图，而不是抽成正文段落。
+            if _axis_ticks(blks[i].get('t', '')) and items and items[-1]['t'] == 'img' \
+                    and items[-1]['page'] == p:
+                prev = items[-1]
+                blk = blks[i]
+                gap = blk['y0'] - prev['y1']
+                if (-4 <= gap <= 80 and blk['x1'] > prev['x0'] - 5
+                        and blk['x0'] < prev['x1'] + 5):
+                    prev['x0'] = min(prev['x0'], blk['x0'])
+                    prev['y0'] = min(prev['y0'], blk['y0'])
+                    prev['x1'] = max(prev['x1'], blk['x1'])
+                    prev['y1'] = max(prev['y1'], blk['y1'])
+                    prev['w'] = round(prev['x1'] - prev['x0'], 1)
+                    paras.append(blk['t'])
+                    i += 1
+                    continue
             if kinds[i] == 't':
                 # 表格文字留给 AI 的纯文本，但不逐块显示；显示用上面的表格图片
                 paras.append(blks[i]['t'])

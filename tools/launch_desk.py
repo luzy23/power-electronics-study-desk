@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-DATA_VERSION = 'figure-fix-20261123'
+DATA_VERSION = 'figure-fix-20261125c'
 ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
 sys.path.insert(0, str(ROOT))
