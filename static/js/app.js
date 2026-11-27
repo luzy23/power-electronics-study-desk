@@ -1634,6 +1634,8 @@
     const btns = $$('#hlPop .hp-ai .btn');
     btns.forEach(b => { b.disabled = true; });
     ta.value = '';
+    S.hlDraft.aiText = '';
+    ta.placeholder = '可选：写自己的注释（AI 翻译/总结显示在上方）';
     if (outEl) { outEl.innerHTML = ''; outEl.classList.remove('show'); outEl.style.display = 'none'; }
     ta.placeholder = kind === 'translate' ? '翻译中…' : '总结中…';
     const task = kind === 'translate' ? 'hlTranslate' : 'hlSummary';
@@ -1643,18 +1645,19 @@
       if (API.isDemo()) {
         const t = await PROMPTS.demo(task, { text });
         await typeOut(t, d => {
-          out += d; ta.value = out;
+          out += d;
           if (outEl) { outEl.classList.add('show'); outEl.style.display = 'block'; U.renderMarkdown(outEl, out); }
         });
       } else {
         const msgs = await PROMPTS.build(task, Object.assign({ text }, ctxBase()));
         await API.stream(msgs, { maxTokens: maxTokens, temperature: 0.3, onDelta: d => {
-          out += d; ta.value = out;
+          out += d;
           if (outEl) { outEl.classList.add('show'); outEl.style.display = 'block'; U.renderMarkdown(outEl, out); }
         } });
       }
+      S.hlDraft.aiText = out;
       if (outEl && out.trim()) { outEl.classList.add('show'); outEl.style.display = 'block'; U.renderMarkdown(outEl, out); }
-      ta.placeholder = '可选：写一句注释帮助记忆…';
+      ta.placeholder = '可选：写自己的注释（AI 翻译/总结显示在上方）';
       ta.focus();
     } catch (e) {
       ta.placeholder = '可选：写一句注释帮助记忆…';
@@ -1666,7 +1669,9 @@
 
   function saveHlDraft() {
     if (!S.hlDraft) return;
-    const note = (($('#hlNote') || {}).value || '').trim();
+    const typedNote = (($('#hlNote') || {}).value || '').trim();
+    const aiText = (S.hlDraft.aiText || '').trim();
+    const note = typedNote || aiText;
     const res = addHighlights(S.hlDraft.ranges, { color: S.hlDraft.color, note: note || undefined });
     hideHlPop();
     if (res.added) toast('已高亮 ' + res.added + ' 处，悬停可看注释');
