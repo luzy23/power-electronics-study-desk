@@ -41,6 +41,8 @@
     // --- 1) 统一数学定界符，并把公式块先变成占位符，避免 marked 把
     //        $$ 行、换行、下划线当成 Markdown 处理 ---
     let pre = src.replace(/\r\n/g, '\n').replace(/\\\$/g, '$');
+    // 公式内部误写的 \left$/\right$ 先修正，避免行内提取提前截断
+    pre = pre.replace(/\\left\s*\$(?=\S)/g, '\\left(').replace(/\\right\s*\$(?=\S)/g, '\\right)');
     // 反斜杠转义的 $ 先还原，避免模型输出 \$I_0 Q_0\$ 时整段不渲染
     const mathBlocks = [];
     const holdMath = (tex, display) => {
@@ -100,13 +102,30 @@
       .replace(/javascript:/gi, '');
   }
 
+  function repairTex(tex) {
+    let t = String(tex || '');
+    // 常见模型错误：\left$/ \right$、\lefte、\left1、\right^...
+    t = t.replace(/\\left\s*\$/g, '\\left(');
+    t = t.replace(/\\right\s*\$/g, '\\right)');
+    t = t.replace(/\$/g, '');                         // 公式内部不应该再有 $
+    t = t.replace(/\\left\s*([0-9eE])/g, '\\left($1');
+    t = t.replace(/\\left\s*(?=\\(?:frac|sqrt|hat|omega|cdot|sum|int))/g, '\\left(');
+    t = t.replace(/\\right\s*([0-9eE])/g, '\\right)$1');
+    t = t.replace(/\\right(?=\s*(?:$|[\^_}\)]))/g, '\\right)');
+    t = t.replace(/\\\s*$/g, '');
+    const nl = (t.match(/\\left\b/g) || []).length;
+    const nr = (t.match(/\\right\b/g) || []).length;
+    if (nl > nr) t += '\\right)'.repeat(nl - nr);
+    return t;
+  }
+
   function renderMath(el) {
     if (!el) return;
     // 先渲染我们保护下来的公式块
     if (global.katex && global.katex.render) {
       el.querySelectorAll('[data-tex]').forEach(node => {
         try {
-          const tex = decodeURIComponent(node.getAttribute('data-tex') || '');
+          const tex = repairTex(decodeURIComponent(node.getAttribute('data-tex') || ''));
           global.katex.render(tex, node, {
             displayMode: node.classList.contains('math-display'),
             throwOnError: false,
