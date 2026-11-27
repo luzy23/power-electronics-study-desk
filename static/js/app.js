@@ -1611,6 +1611,8 @@
     pop.classList.remove('hidden');
     const note = $('#hlNote');
     if (note) note.value = '';
+    const aiOut = $('#hlAiOut');
+    if (aiOut) { aiOut.innerHTML = ''; aiOut.classList.remove('show'); aiOut.style.display = 'none'; }
     $$('#hlPop .hp-color').forEach(b => b.classList.toggle('on', b.dataset.v === color));
     positionHlPop();
   }
@@ -1628,9 +1630,11 @@
     const text = textForAI(S.hlDraft.ranges.map(r => r.text).join('\n'));
     if (!text) return toast('没有选中的文字');
     const ta = $('#hlNote');
+    const outEl = $('#hlAiOut');
     const btns = $$('#hlPop .hp-ai .btn');
     btns.forEach(b => { b.disabled = true; });
     ta.value = '';
+    if (outEl) { outEl.innerHTML = ''; outEl.classList.remove('show'); outEl.style.display = 'none'; }
     ta.placeholder = kind === 'translate' ? '翻译中…' : '总结中…';
     const task = kind === 'translate' ? 'hlTranslate' : 'hlSummary';
     const maxTokens = kind === 'translate' ? 900 : 260;
@@ -1638,11 +1642,18 @@
     try {
       if (API.isDemo()) {
         const t = await PROMPTS.demo(task, { text });
-        await typeOut(t, d => { out += d; ta.value = out; });
+        await typeOut(t, d => {
+          out += d; ta.value = out;
+          if (outEl) { outEl.classList.add('show'); outEl.style.display = 'block'; U.renderMarkdown(outEl, out); }
+        });
       } else {
         const msgs = await PROMPTS.build(task, Object.assign({ text }, ctxBase()));
-        await API.stream(msgs, { maxTokens: maxTokens, temperature: 0.3, onDelta: d => { out += d; ta.value = out; } });
+        await API.stream(msgs, { maxTokens: maxTokens, temperature: 0.3, onDelta: d => {
+          out += d; ta.value = out;
+          if (outEl) { outEl.classList.add('show'); outEl.style.display = 'block'; U.renderMarkdown(outEl, out); }
+        } });
       }
+      if (outEl && out.trim()) { outEl.classList.add('show'); outEl.style.display = 'block'; U.renderMarkdown(outEl, out); }
       ta.placeholder = '可选：写一句注释帮助记忆…';
       ta.focus();
     } catch (e) {

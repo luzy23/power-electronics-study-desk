@@ -40,7 +40,8 @@
     const src = String(text || '');
     // --- 1) 统一数学定界符，并把公式块先变成占位符，避免 marked 把
     //        $$ 行、换行、下划线当成 Markdown 处理 ---
-    let pre = src.replace(/\r\n/g, '\n');
+    let pre = src.replace(/\r\n/g, '\n').replace(/\\\$/g, '$');
+    // 反斜杠转义的 $ 先还原，避免模型输出 \$I_0 Q_0\$ 时整段不渲染
     const mathBlocks = [];
     const holdMath = (tex, display) => {
       const t = String(tex || '').trim();
@@ -55,6 +56,9 @@
     pre = pre.replace(/\$\$([\s\S]*?)\$\$/g, (m, t) => holdMath(t, true));
     // 模型偶尔多打一行孤立的 $$（或空块），直接清掉
     pre = pre.replace(/^[ \t]*\$\$[ \t]*$/gm, '');
+
+    // 行内 $...$ 也提取成占位符：避免 Markdown 把公式里的下划线/星号吃掉
+    pre = pre.replace(/(^|[^$])\$([^$\n]+?)\$(?!\$)/g, (m, prefix, tex) => prefix + holdMath(tex, false));
 
     // --- 2) 保护剩余的反斜杠定界符（极少见） ---
     const saved = [];

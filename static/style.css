@@ -496,6 +496,12 @@ mark.hl:hover { filter: brightness(.96); }
   width: 100%; min-height: 64px; max-height: 150px; resize: vertical;
   border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 9px; font-size: 12.5px; line-height: 1.6;
 }
+.hp-ai-out {
+  display: none; width: 100%; max-height: 220px; overflow: auto; box-sizing: border-box;
+  border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 9px;
+  background: var(--panel-soft); font-size: 12.5px; line-height: 1.6; margin-bottom: 6px;
+}
+.hp-ai-out.show { display: block; }
 .hp-ai { display: flex; gap: 6px; margin-top: 6px; }
 .hp-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
 
