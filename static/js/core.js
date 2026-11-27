@@ -43,6 +43,17 @@
     let pre = src.replace(/\r\n/g, '\n').replace(/\\\$/g, '$');
     // 公式内部误写的 \left$/\right$ 先修正，避免行内提取提前截断
     pre = pre.replace(/\\left\s*\$(?=\S)/g, '\\left(').replace(/\\right\s*\$(?=\S)/g, '\\right)');
+
+    // 模型有时整行输出裸 LaTeX（没有 $ 定界符）；学习包里会直接显示源码。
+    // 只包装明确的 LaTeX 行，避免把普通英文/中文段落当成公式。
+    pre = pre.split('\n').map(line => {
+      const t = line.trim();
+      if (!t || t.length > 600 || /[\u4e00-\u9fff]/.test(t) || /\$/.test(t)) return line;
+      if (/^[#>*\-|]/.test(t)) return line;
+      if (!/\\(?:frac|sqrt|left|right|omega|hat|mathbf|mathrm|text|cdot|times|le|ge|sum|int|alpha|beta|gamma|theta|lambda|mu|sigma|partial|infty|approx|neq|leq|geq|overline|underline|begin|end)\b/.test(t)) return line;
+      if (!/[=<>_^]/.test(t) && !/^\\/.test(t)) return line;
+      return '$$' + t + '$$';
+    }).join('\n');
     // 反斜杠转义的 $ 先还原，避免模型输出 \$I_0 Q_0\$ 时整段不渲染
     const mathBlocks = [];
     const holdMath = (tex, display) => {
@@ -111,7 +122,7 @@
     t = t.replace(/\\left\s*([0-9eE])/g, '\\left($1');
     t = t.replace(/\\left\s*(?=\\(?:frac|sqrt|hat|omega|cdot|sum|int))/g, '\\left(');
     t = t.replace(/\\right\s*([0-9eE])/g, '\\right)$1');
-    t = t.replace(/\\right(?=\s*(?:$|[\^_}\)]))/g, '\\right)');
+    t = t.replace(/\\right(?=\s*(?:$|[\^_}]))/g, '\\right)');
     t = t.replace(/\\\s*$/g, '');
     const nl = (t.match(/\\left\b/g) || []).length;
     const nr = (t.match(/\\right\b/g) || []).length;
