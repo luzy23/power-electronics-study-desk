@@ -2041,9 +2041,12 @@
           esc(String(x.m.text || '').slice(0, 42)) + '</button>').join('')
       : '<div class="tiny muted" style="padding:8px">还没有问题</div>';
     const tabs = (S.qa.sessions || []).map((s, i) =>
+      '<span class="qa-session-wrap">' +
       '<button type="button" class="qa-session-tab' + (s.id === ses.id ? ' on' : '') +
       '" data-act="qa-switch-session" data-id="' + esc(s.id) + '">' +
-      esc(s.title || ('会话 ' + (i + 1))) + '</button>').join('');
+      esc(s.title || ('会话 ' + (i + 1))) + '</button>' +
+      '<button type="button" class="qa-session-del" data-act="qa-del-session" data-id="' + esc(s.id) + '" title="删除这个会话">✕</button>' +
+      '</span>').join('');
 
     let h = '<div class="card"><div class="card-title">自由问答 <span class="tag">就本节内容随时提问</span></div>' +
       '<div class="tiny muted" style="margin-bottom:8px">当前：' +
@@ -3349,6 +3352,25 @@
     },
     'qa-toggle-nav': () => {
       S.qa.showNav = S.qa.showNav === false;
+      saveQaArchive();
+      renderWork();
+    },
+    'qa-del-session': (el) => {
+      const id = el.dataset.id;
+      if (!id || !S.qa || !Array.isArray(S.qa.sessions)) return;
+      const idx = S.qa.sessions.findIndex(s => s.id === id);
+      if (idx < 0) return;
+      const target = S.qa.sessions[idx];
+      const name = target.title || ('会话 ' + (idx + 1));
+      if (!confirm('删除「' + name + '」？该会话的问答记录会一起删除。')) return;
+      S.qa.sessions.splice(idx, 1);
+      if (!S.qa.sessions.length) {
+        const ses = makeQaSession({ title: '会话 1' });
+        S.qa.sessions.push(ses);
+        S.qa.activeId = ses.id;
+      } else if (!S.qa.sessions.some(s => s.id === S.qa.activeId)) {
+        S.qa.activeId = S.qa.sessions[Math.min(idx, S.qa.sessions.length - 1)].id;
+      }
       saveQaArchive();
       renderWork();
     },

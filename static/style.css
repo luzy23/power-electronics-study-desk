@@ -827,3 +827,7 @@ html[data-theme=dark] .modal-head h2 { color: var(--ink); }
   border-radius: 999px; padding: 5px 11px; font-size: 12.5px; cursor: pointer;
 }
 .qa-nav-toggle:hover { color: var(--accent); border-color: var(--accent); }
+.qa-session-wrap { display: inline-flex; align-items: center; max-width: 220px; }
+.qa-session-wrap .qa-session-tab { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.qa-session-del { border: 1px solid var(--line-2); border-left: 0; background: var(--panel); color: var(--muted); border-radius: 0 999px 999px 0; padding: 5px 8px; cursor: pointer; font-size: 11px; }
+.qa-session-del:hover { color: #dc2626; border-color: #fca5a5; background: #fff1f2; }
