@@ -2138,18 +2138,17 @@
       const uploadedImgs = (ses.uploads || []).map(u => ({ url: u.url, page: null, caption: u.name || '用户上传' }));
       const qaImgs = uploadedImgs.concat(sectionImgs);
       let messages;
+      // 每一轮都带上当前 freeQa 任务说明，避免多轮之后退回通用短答
+      const built = await PROMPTS.build('freeQa', ctx);
       if (!ses.msgs.length) {
-        const built = await PROMPTS.build('freeQa', ctx);
         ses.first = built[1].content;
-        ses.msgs = [built[1]];
-        messages = addImagesToMessages(built, qaImgs, '【附图】请直接阅读下面的图片，重点看电路拓扑、连线、节点、元件标注和开关状态；如果图片不足以判断，请明确说明缺少哪一部分，不要凭空补全。');
+        messages = built;
       } else {
-        const sys = await PROMPTS.raw('system');
         const history = ses.msgs.slice(-12);
-        messages = [{ role: 'system', content: sys }].concat(history, [{ role: 'user', content: q }]);
-        ses.msgs.push({ role: 'user', content: q });
-        messages = addImagesToMessages(messages, qaImgs, '【附图】请直接阅读下面的图片，重点看电路拓扑、连线、节点、元件标注和开关状态；如果图片不足以判断，请明确说明缺少哪一部分，不要凭空补全。');
+        messages = [built[0]].concat(history, [built[1]]);
       }
+      ses.msgs.push({ role: 'user', content: q });
+      messages = addImagesToMessages(messages, qaImgs, '【附图】请直接阅读下面的图片，重点看电路拓扑、连线、节点、元件标注和开关状态；如果图片不足以判断，请明确说明缺少哪一部分，不要凭空补全。');
       let text = '';
       let lastLen = -1;
       timer = setInterval(() => {
