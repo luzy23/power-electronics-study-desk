@@ -2102,7 +2102,7 @@
     const useText = $('#qaUseText') ? $('#qaUseText').checked : S.qa.useText !== false;
     const useChapter = $('#qaUseChapter') ? $('#qaUseChapter').checked : !!S.qa.useChapter;
     const useImages = visionEnabled() && (($('#qaUseImages') || {}).checked !== undefined ? !!$('#qaUseImages').checked : (S.qa.useImages !== false));
-    const thinkingQa = thinkingOn('qa');
+    const thinkingQa = thinkingOn('ask');
     S.qa.useImages = useImages;
     S.qa.useText = useText;
     S.qa.useChapter = useChapter;
