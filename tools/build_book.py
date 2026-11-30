@@ -19,7 +19,7 @@ except Exception:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, 'config.json')
-BUILD_VERSION = 'figure-fix-20261125c'
+BUILD_VERSION = 'figure-fix-20261130'
 DATA = os.path.join(ROOT, 'data')
 SEC = os.path.join(DATA, 'sections')
 os.makedirs(SEC, exist_ok=True)
@@ -316,6 +316,14 @@ def _run_bbox(run):
     return min(xs), min(ys), max(xs), max(ys)
 
 
+def _figure_tick_label(text):
+    """图里的单字母/短轴标签（f、fL、Q0、Gc...）。"""
+    t = (text or '').strip()
+    if not t or len(t) > 12 or re.search(r'[\u4e00-\u9fff\s]', t):
+        return False
+    return bool(re.fullmatch(r'[A-Za-z][A-Za-z0-9_\'′]*', t))
+
+
 def _axis_ticks(text):
     """判断是否是图里的坐标轴刻度串（如 1 MHz 100 kHz 10 kHz 1 kHz 100 Hz）。"""
     t = (text or '').strip()
@@ -496,6 +504,22 @@ def build_section(doc, a, b, start_num=None, end_num=None, keep_prefix=True, int
             # 直接补进上一张图，而不是抽成正文段落。
             if _axis_ticks(blks[i].get('t', '')) and items and items[-1]['t'] == 'img' \
                     and items[-1]['page'] == p:
+                prev = items[-1]
+                blk = blks[i]
+                gap = blk['y0'] - prev['y1']
+                if (-4 <= gap <= 80 and blk['x1'] > prev['x0'] - 5
+                        and blk['x0'] < prev['x1'] + 5):
+                    prev['x0'] = min(prev['x0'], blk['x0'])
+                    prev['y0'] = min(prev['y0'], blk['y0'])
+                    prev['x1'] = max(prev['x1'], blk['x1'])
+                    prev['y1'] = max(prev['y1'], blk['y1'])
+                    prev['w'] = round(prev['x1'] - prev['x0'], 1)
+                    paras.append(blk['t'])
+                    i += 1
+                    continue
+            # 图里的轴名/单字母标签（如 f）常被当成极小的 f 块；补进上一张图
+            if (kinds[i] == 'f' and _figure_tick_label(blks[i].get('t', ''))
+                    and items and items[-1]['t'] == 'img' and items[-1]['page'] == p):
                 prev = items[-1]
                 blk = blks[i]
                 gap = blk['y0'] - prev['y1']
