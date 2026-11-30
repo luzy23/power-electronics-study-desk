@@ -1095,17 +1095,13 @@
       S.chat = (arch && arch.chat && arch.chat.display && arch.chat.display.length)
         ? { first: arch.chat.first || '', msgs: arch.chat.msgs || [], display: arch.chat.display }
         : { first: '', msgs: [], display: [] };
-      S.qa = (arch && arch.qa && arch.qa.display && arch.qa.display.length)
-        ? { first: arch.qa.first || '', msgs: arch.qa.msgs || [], display: arch.qa.display,
-            useText: arch.qa.useText !== false, useChapter: !!arch.qa.useChapter, useImages: arch.qa.useImages !== false,
-            uploads: [], draft: '' }
-        : { first: '', msgs: [], display: [], useText: true, useChapter: false, useImages: true, uploads: [], draft: '' };
+      S.qa = normalizeQa(arch && arch.qa);
       S.drafts = Object.assign({ close: '', formula: '', cards: '', ask: '' }, (arch && arch.drafts) || {});
       S.probSolves = (arch && Array.isArray(arch.probSolves)) ? arch.probSolves.slice() : [];
       S.probAsk = { id: '', text: '' };
       S.probOpen = '';
       if (arch) {
-        const hasContent = ARCH_KEYS.some(k => arch[k]) || (arch.chat && arch.chat.display && arch.chat.display.length) || (arch.qa && arch.qa.display && arch.qa.display.length);
+        const hasContent = ARCH_KEYS.some(k => arch[k]) || (arch.chat && arch.chat.display && arch.chat.display.length) || (arch.qa && ((arch.qa.sessions && arch.qa.sessions.some(s => s.display && s.display.length)) || (arch.qa.display && arch.qa.display.length)));
         if (hasContent) toast('已恢复本节上次生成的内容（' + (arch.updatedAt || '') + '）', 2200);
       }
     }
@@ -1936,11 +1932,68 @@
     return h;
   }
 
+  function makeQaSession(data) {
+    data = data || {};
+    return {
+      id: data.id || ('qa' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)),
+      title: data.title || '会话 1',
+      createdAt: data.createdAt || nowStr(),
+      first: data.first || '',
+      msgs: Array.isArray(data.msgs) ? data.msgs : [],
+      display: Array.isArray(data.display) ? data.display : [],
+      uploads: Array.isArray(data.uploads) ? data.uploads : [],
+      draft: data.draft || ''
+    };
+  }
+
+  function normalizeQa(raw) {
+    let sessions = [];
+    let activeId = '';
+    if (raw && Array.isArray(raw.sessions) && raw.sessions.length) {
+      sessions = raw.sessions.map(makeQaSession);
+      activeId = raw.activeId || sessions[0].id;
+    } else if (raw && ((Array.isArray(raw.display) && raw.display.length) || raw.first ||
+                       (Array.isArray(raw.msgs) && raw.msgs.length))) {
+      // 兼容旧存档：单个问答会话
+      sessions = [makeQaSession({
+        title: '会话 1', first: raw.first || '', msgs: raw.msgs || [],
+        display: raw.display || [], draft: raw.draft || ''
+      })];
+      activeId = sessions[0].id;
+    } else {
+      sessions = [makeQaSession({ title: '会话 1' })];
+      activeId = sessions[0].id;
+    }
+    return {
+      sessions: sessions,
+      activeId: activeId,
+      useText: raw ? raw.useText !== false : true,
+      useChapter: raw ? !!raw.useChapter : false,
+      useImages: raw ? raw.useImages !== false : true
+    };
+  }
+
+  function qaCurrent() {
+    if (!S.qa || !Array.isArray(S.qa.sessions) || !S.qa.sessions.length) {
+      S.qa = normalizeQa(S.qa);
+    }
+    let ses = S.qa.sessions.find(x => x.id === S.qa.activeId) || S.qa.sessions[0];
+    S.qa.activeId = ses.id;
+    return ses;
+  }
+
+  function qaQuestions(ses) {
+    return (ses.display || []).map((m, i) => ({ m, i })).filter(x => x.m.role === 'user');
+  }
+
   function renderQaLog() {
     const out = $('#qaLog');
     if (!out) return;
-    out.innerHTML = (S.qa.display || []).map(m => {
-      if (m.role === 'user') return '<div class="chat-q"><b>问：</b>' + esc(m.text) + '</div>';
+    const ses = qaCurrent();
+    out.innerHTML = (ses.display || []).map((m, i) => {
+      if (m.role === 'user') {
+        return '<div class="chat-q" data-qidx="' + i + '"><b>问：</b>' + esc(m.text) + '</div>';
+      }
       return '<div class="chat-assistant md live">' + md(m.text || '') + '</div>';
     }).join('') || '<div class="tiny muted">还没有对话。针对这一节想到什么，直接问；勾选上面的原文选项可以让回答更准确。</div>';
     U.renderMath(out);
@@ -1958,69 +2011,88 @@
 
   async function addQaUploads(files) {
     if (!files || !files.length) return;
-    if (!S.qa) return;
-    S.qa.uploads = S.qa.uploads || [];
-    const remain = Math.max(0, 12 - S.qa.uploads.length);
+    const ses = qaCurrent();
+    ses.uploads = ses.uploads || [];
+    const remain = Math.max(0, 12 - ses.uploads.length);
     const picked = Array.from(files).slice(0, remain);
     for (const f of picked) {
       const url = await readQaFile(f);
-      if (url) S.qa.uploads.push({ url, name: f.name || '上传图片' });
+      if (url) ses.uploads.push({ url, name: f.name || '上传图片' });
     }
-    if (S.qa.uploads.length >= 12) toast('单次最多附 12 张上传图片', 2400);
+    if (ses.uploads.length >= 12) toast('单次最多附 12 张上传图片', 2400);
     renderWork();
   }
 
   function renderFreeAsk() {
-    if (!S.qa) S.qa = { first: '', msgs: [], display: [], useText: true, useChapter: false, useImages: true, uploads: [], draft: '' };
+    const ses = qaCurrent();
     const useText = S.qa.useText !== false;
     const useChapter = !!S.qa.useChapter;
     const vision = visionEnabled();
     const useImages = S.qa.useImages !== false && vision;
+    const qs = qaQuestions(ses);
+    const nav = qs.length
+      ? qs.map((x, qi) => '<button type="button" class="qa-qnav-btn" data-act="qa-jump" data-i="' + x.i +
+          '" title="' + esc(String(x.m.text || '').slice(0, 160)) + '"><span>Q' + (qi + 1) + '</span> ' +
+          esc(String(x.m.text || '').slice(0, 42)) + '</button>').join('')
+      : '<div class="tiny muted" style="padding:8px">还没有问题</div>';
+    const tabs = (S.qa.sessions || []).map((s, i) =>
+      '<button type="button" class="qa-session-tab' + (s.id === ses.id ? ' on' : '') +
+      '" data-act="qa-switch-session" data-id="' + esc(s.id) + '">' +
+      esc(s.title || ('会话 ' + (i + 1))) + '</button>').join('');
+
     let h = '<div class="card"><div class="card-title">自由问答 <span class="tag">就本节内容随时提问</span></div>' +
       '<div class="tiny muted" style="margin-bottom:8px">当前：' +
         esc(S.chapter ? ('第 ' + S.chapter.num + ' 章 / ') : '') + esc(S.section ? S.section.title : '') +
-      '　·　问答按小节保存，切换小节后仍然保留</div>' +
+        '　·　问答按小节保存，切换小节后仍然保留</div>' +
       '<div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px">' +
       '<label class="check"><input type="checkbox" id="qaUseText"' + (useText ? ' checked' : '') + '> 附上本节原文（推荐，更准确）</label>' +
       (vision ? '<label class="check"><input type="checkbox" id="qaUseImages"' + (useImages ? ' checked' : '') + '> 附上本节全部插图（多模态）</label>' : '') +
       '<label class="check"><input type="checkbox" id="qaUseChapter"' + (useChapter ? ' checked' : '') + '> 附上整章上下文（较长）</label></div>' +
-      (vision ? '<div class="toolbar" style="margin-top:-2px;margin-bottom:8px">' +
-        '<button class="btn small-btn" data-act="qa-pick-image" type="button">上传图片</button>' +
-        '<span class="tiny muted">可上传题目 / 电路截图；会与本节插图一起发给模型</span>' +
-        '<input id="qaUpload" type="file" accept="image/*" multiple hidden></div>' +
-        '<div id="qaUploadPreview" class="qa-upload-preview">' +
-          (S.qa.uploads || []).map((u, i) => '<div class="qa-upload-item">' +
-            '<img src="' + esc(u.url) + '" alt="上传图片 ' + (i + 1) + '">' +
-            '<button class="qa-upload-x" data-act="qa-remove-upload" data-i="' + i + '" type="button" title="移除">✕</button>' +
-            '</div>').join('') + '</div>' : '') +
-      '<div id="qaLog" class="md" style="max-height:380px;overflow:auto;background:#fafbfc;border:1px solid var(--line);border-radius:8px;padding:10px"></div>' +
-      '<textarea class="textarea" id="qaInput" style="min-height:80px;margin-top:8px" placeholder="例如：为什么这里假设 CCM？如果进入 DCM，这个公式还成立吗？">' + esc(S.qa.draft || '') + '</textarea>' +
-      '<div class="toolbar"><button class="btn primary" data-act="run-qa">提问</button>' +
-      '<button class="btn ghost" data-act="clear-qa">清空对话</button>' +
-      '<span class="tiny muted">按 Enter 换行；点「提问」发送</span></div></div>';
+      '<div class="qa-session-bar">' + tabs +
+        '<button type="button" class="qa-session-new" data-act="qa-new-session">＋ 新会话</button></div>' +
+      '<div class="qa-shell">' +
+        '<div class="qa-nav"><div class="qa-nav-title">问题导航</div>' + nav + '</div>' +
+        '<div class="qa-main">' +
+          '<div id="qaLog" class="md qa-log"></div>' +
+          (vision ? '<div class="toolbar" style="margin-top:8px;margin-bottom:6px">' +
+            '<button class="btn small-btn" data-act="qa-pick-image" type="button">上传图片</button>' +
+            '<span class="tiny muted">可上传截图，或直接 Ctrl+V 粘贴图片；会与本节插图一起发送</span>' +
+            '<input id="qaUpload" type="file" accept="image/*" multiple hidden></div>' +
+            '<div id="qaUploadPreview" class="qa-upload-preview">' +
+              (ses.uploads || []).map((u, i) => '<div class="qa-upload-item">' +
+                '<img src="' + esc(u.url) + '" alt="上传图片 ' + (i + 1) + '">' +
+                '<button class="qa-upload-x" data-act="qa-remove-upload" data-i="' + i + '" type="button" title="移除">✕</button>' +
+                '</div>').join('') + '</div>' : '') +
+          '<textarea class="textarea" id="qaInput" style="min-height:92px;margin-top:8px" placeholder="例如：为什么这里假设 CCM？如果进入 DCM，这个公式还成立吗？">' + esc(ses.draft || '') + '</textarea>' +
+          '<div class="toolbar"><button class="btn primary" data-act="run-qa">提问</button>' +
+          '<button class="btn ghost" data-act="clear-qa">清空当前会话</button>' +
+          '<span class="tiny muted">按 Enter 换行；点「提问」发送</span></div>' +
+        '</div>' +
+      '</div></div>';
     return h;
   }
 
   function saveQaArchive() {
     if (!S.section || !S.qa) return;
-    saveArchive({
-      qa: {
-        first: S.qa.first || '',
-        msgs: S.qa.msgs || [],
-        display: (S.qa.display || []).map(m => ({ role: m.role, text: m.text })),
-        useText: S.qa.useText !== false,
-        useChapter: !!S.qa.useChapter,
-        useImages: S.qa.useImages !== false
-      }
-    });
+    const sessions = (S.qa.sessions || []).map(s => ({
+      id: s.id, title: s.title, createdAt: s.createdAt, first: s.first || '',
+      msgs: s.msgs || [],
+      display: (s.display || []).map(m => ({ role: m.role, text: m.text })),
+      draft: s.draft || '', uploads: []
+    }));
+    saveArchive({ qa: {
+      sessions: sessions, activeId: S.qa.activeId,
+      useText: S.qa.useText !== false, useChapter: !!S.qa.useChapter,
+      useImages: S.qa.useImages !== false
+    } });
   }
 
   async function runFreeAsk() {
+    const ses = qaCurrent();
     const ta = $('#qaInput');
     const q = ta ? ta.value.trim() : '';
     if (!q) { toast('先写一个问题'); return; }
     if (S.busy) { toast('正在生成，请稍候…'); return; }
-    S.qa.draft = q;
     const useText = $('#qaUseText') ? $('#qaUseText').checked : S.qa.useText !== false;
     const useChapter = $('#qaUseChapter') ? $('#qaUseChapter').checked : !!S.qa.useChapter;
     const useImages = visionEnabled() && (($('#qaUseImages') || {}).checked !== undefined ? !!$('#qaUseImages').checked : (S.qa.useImages !== false));
@@ -2028,11 +2100,13 @@
     S.qa.useImages = useImages;
     S.qa.useText = useText;
     S.qa.useChapter = useChapter;
+    S.qa.activeId = ses.id;
     S.busy = true;
     document.body.classList.add('generating');
     ta.value = '';
-    S.qa.draft = '';
-    S.qa.display.push({ role: 'user', text: q });
+    ses.draft = '';
+    if (!ses.title || /^会话 \d+$/.test(ses.title)) ses.title = q.slice(0, 22);
+    ses.display.push({ role: 'user', text: q });
     renderQaLog();
     const out = $('#qaLog');
     if (!out) {
@@ -2043,7 +2117,7 @@
     const bubble = document.createElement('div');
     bubble.className = 'chat-assistant md live';
     out.appendChild(bubble);
-    S.qa.display.push({ role: 'assistant', text: '', el: bubble });
+    ses.display.push({ role: 'assistant', text: '', el: bubble });
     const ac = new AbortController();
     S.abort = ac;
     let timer = null;
@@ -2052,19 +2126,19 @@
       if (useText && S.section) ctx.text = textForAI(await getSectionText(S.section.id));
       if (useChapter && S.chapter) ctx.chapterText = textForAI((await getChapterContext(S.chapter.id, 60000)) || '');
       const sectionImgs = useImages && S.section ? await collectSectionImages(S.section.id, 0) : [];
-      const uploadedImgs = (S.qa.uploads || []).map(u => ({ url: u.url, page: null, caption: u.name || '用户上传' }));
+      const uploadedImgs = (ses.uploads || []).map(u => ({ url: u.url, page: null, caption: u.name || '用户上传' }));
       const qaImgs = uploadedImgs.concat(sectionImgs);
       let messages;
-      if (!S.qa.msgs.length) {
+      if (!ses.msgs.length) {
         const built = await PROMPTS.build('freeQa', ctx);
-        S.qa.first = built[1].content;
-        S.qa.msgs = [built[1]];
+        ses.first = built[1].content;
+        ses.msgs = [built[1]];
         messages = addImagesToMessages(built, qaImgs, '【附图】请直接阅读下面的图片，重点看电路拓扑、连线、节点、元件标注和开关状态；如果图片不足以判断，请明确说明缺少哪一部分，不要凭空补全。');
       } else {
         const sys = await PROMPTS.raw('system');
-        const history = S.qa.msgs.slice(-12);
+        const history = ses.msgs.slice(-12);
         messages = [{ role: 'system', content: sys }].concat(history, [{ role: 'user', content: q }]);
-        S.qa.msgs.push({ role: 'user', content: q });
+        ses.msgs.push({ role: 'user', content: q });
         messages = addImagesToMessages(messages, qaImgs, '【附图】请直接阅读下面的图片，重点看电路拓扑、连线、节点、元件标注和开关状态；如果图片不足以判断，请明确说明缺少哪一部分，不要凭空补全。');
       }
       let text = '';
@@ -2081,10 +2155,11 @@
       clearInterval(timer);
       if (text.trim()) { bubble.innerHTML = md(text); renderMath(bubble); }
       else bubble.textContent = '（没有返回内容）';
-      S.qa.msgs.push({ role: 'assistant', content: text });
-      S.qa.display[S.qa.display.length - 1].text = text;
+      ses.msgs.push({ role: 'assistant', content: text });
+      ses.display[ses.display.length - 1].text = text;
       if (qaImgs.length) toast('已附 ' + qaImgs.length + ' 张图给模型' + (uploadedImgs.length ? '（上传 ' + uploadedImgs.length + ' 张）' : ''), 2200);
       saveQaArchive();
+      renderWork();
     } catch (err) {
       clearInterval(timer);
       bubble.innerHTML = '<div class="err-box">⚠️ ' + esc(err && err.message ? err.message : String(err)) + '</div>';
@@ -2096,7 +2171,6 @@
       if (body) U.scrollToBottom(body);
     }
   }
-
 
   async function runProbFollowup(id) {
     const sol = (S.probSolves || []).find(x => x.id === id);
@@ -3250,10 +3324,34 @@
     'qa-pick-image': () => { const f = $('#qaUpload'); if (f) f.click(); },
     'qa-remove-upload': (el) => {
       const i = parseInt(el.dataset.i, 10);
-      if (S.qa && S.qa.uploads && i >= 0) { S.qa.uploads.splice(i, 1); renderWork(); }
+      const ses = qaCurrent();
+      if (ses.uploads && i >= 0) { ses.uploads.splice(i, 1); renderWork(); }
+    },
+    'qa-jump': (el) => {
+      const i = Number(el.dataset.i);
+      const target = document.querySelector('#qaLog [data-qidx="' + i + '"]');
+      if (!target) return;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.add('qa-hit');
+      setTimeout(() => target.classList.remove('qa-hit'), 1200);
+    },
+    'qa-switch-session': (el) => {
+      const id = el.dataset.id;
+      if (!id || id === S.qa.activeId) return;
+      S.qa.activeId = id;
+      renderWork();
+    },
+    'qa-new-session': () => {
+      const n = (S.qa.sessions || []).length + 1;
+      const ses = makeQaSession({ title: '会话 ' + n });
+      S.qa.sessions.push(ses);
+      S.qa.activeId = ses.id;
+      saveQaArchive();
+      renderWork();
     },
     'clear-qa': () => {
-      S.qa = { first: '', msgs: [], display: [], useText: S.qa ? S.qa.useText : true, useChapter: S.qa ? !!S.qa.useChapter : false, useImages: S.qa ? S.qa.useImages !== false : true, uploads: [], draft: '' };
+      const ses = qaCurrent();
+      ses.first = ''; ses.msgs = []; ses.display = []; ses.uploads = []; ses.draft = '';
       saveQaArchive();
       renderWork();
     },
@@ -3838,9 +3936,14 @@
           mdTxt += '### 追问\n\n';
           n.a.chat.display.forEach(m => { mdTxt += (m.role === 'user' ? '**问：** ' : '') + m.text + '\n\n'; });
         }
-        if (n.a.qa && n.a.qa.display && n.a.qa.display.length) {
-          mdTxt += '### 自由问答\n\n';
-          n.a.qa.display.forEach(m => { mdTxt += (m.role === 'user' ? '**问：** ' : '') + m.text + '\n\n'; });
+        if (n.a.qa) {
+          const qaSessions = Array.isArray(n.a.qa.sessions) ? n.a.qa.sessions
+            : (n.a.qa.display ? [{ title: '会话 1', display: n.a.qa.display }] : []);
+          qaSessions.forEach((ses, si) => {
+            if (!ses.display || !ses.display.length) return;
+            mdTxt += '### 自由问答 · ' + (ses.title || ('会话 ' + (si + 1))) + '\n\n';
+            ses.display.forEach(m => { mdTxt += (m.role === 'user' ? '**问：** ' : '') + m.text + '\n\n'; });
+          });
         }
       });
       downloadFile('学习存档-' + today() + '.md', mdTxt, 'text/markdown');
@@ -4002,7 +4105,7 @@
       if (e.target.id === 'qaUseText') { S.qa.useText = !!e.target.checked; saveQaArchive(); return; }
       if (e.target.id === 'qaUseChapter') { S.qa.useChapter = !!e.target.checked; saveQaArchive(); return; }
       if (e.target.id === 'qaUseImages') { S.qa.useImages = !!e.target.checked; saveQaArchive(); return; }
-      if (e.target.id === 'qaInput') { if (S.qa) S.qa.draft = e.target.value; return; }
+      if (e.target.id === 'qaInput') { qaCurrent().draft = e.target.value; return; }
       if (e.target.id === 'qaUpload') { addQaUploads(e.target.files); e.target.value = ''; return; }
       if (e.target.dataset && e.target.dataset.thinkKey) {
         S.thinking[e.target.dataset.thinkKey] = !!e.target.checked;
@@ -4084,9 +4187,24 @@
       else hideHlTip();
     });
 
+    document.addEventListener('paste', (e) => {
+      const t = e.target;
+      if (!t || !t.closest || !t.closest('#qaInput')) return;
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      const files = [];
+      for (const item of items) {
+        if (item.kind === 'file' && /^image\//.test(item.type || '')) {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (files.length) { e.preventDefault(); addQaUploads(files); }
+    });
+
     document.addEventListener('input', (e) => {
       const id = e.target && e.target.id;
-      if (id === 'qaInput') { if (S.qa) S.qa.draft = e.target.value; return; }
+      if (id === 'qaInput') { qaCurrent().draft = e.target.value; return; }
       if (id !== 'closeInput' && id !== 'formulaInput' && id !== 'cardsInput') return;
       clearTimeout(draftSaveTimer);
       draftSaveTimer = setTimeout(() => {

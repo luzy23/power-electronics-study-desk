@@ -782,3 +782,43 @@ html[data-theme=dark] .modal-head h2 { color: var(--ink); }
 .qa-upload-item { position: relative; width: 96px; height: 72px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel-soft); }
 .qa-upload-item img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .qa-upload-x { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border: 0; border-radius: 50%; background: rgba(15,23,42,.78); color: #fff; font-size: 12px; line-height: 20px; cursor: pointer; padding: 0; }
+
+/* 自由问答：会话/问题导航/更大的回答区 */
+.qa-session-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 9px; }
+.qa-session-tab {
+  max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: 1px solid var(--line-2); background: var(--panel); color: var(--text);
+  border-radius: 999px; padding: 5px 11px; font-size: 12.5px; cursor: pointer;
+}
+.qa-session-tab.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.qa-session-new {
+  border: 1px dashed var(--line-2); background: transparent; color: var(--muted);
+  border-radius: 999px; padding: 5px 11px; font-size: 12.5px; cursor: pointer;
+}
+.qa-session-new:hover { color: var(--accent); border-color: var(--accent); }
+.qa-shell { display: flex; gap: 12px; align-items: stretch; }
+.qa-nav {
+  flex: 0 0 190px; max-height: 68vh; overflow: auto; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: 8px; background: #fafbfc; padding: 7px;
+}
+.qa-nav-title { font-size: 12px; color: var(--muted); padding: 2px 4px 7px; font-weight: 600; }
+.qa-qnav-btn {
+  display: flex; gap: 5px; width: 100%; box-sizing: border-box; text-align: left;
+  border: 1px solid transparent; background: transparent; color: var(--text);
+  border-radius: 6px; padding: 6px 7px; margin: 1px 0; font-size: 12px; line-height: 1.4;
+  cursor: pointer; overflow: hidden;
+}
+.qa-qnav-btn:hover { background: #eef3ff; border-color: #dbe5ff; }
+.qa-qnav-btn span { color: var(--accent); font-weight: 700; flex: none; }
+.qa-main { flex: 1; min-width: 0; }
+.qa-log {
+  min-height: 480px; max-height: 70vh; overflow: auto; box-sizing: border-box;
+  background: #fafbfc; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+}
+.qa-log .chat-q.qa-hit { animation: qaHit 1.2s ease; }
+@keyframes qaHit { 0%, 100% { background: transparent; } 20%, 60% { background: #fff4c2; } }
+@media (max-width: 900px) {
+  .qa-shell { flex-direction: column; }
+  .qa-nav { flex: none; width: 100%; max-height: 150px; }
+  .qa-log { min-height: 320px; max-height: 55vh; }
+}
