@@ -1969,7 +1969,8 @@
       activeId: activeId,
       useText: raw ? raw.useText !== false : true,
       useChapter: raw ? !!raw.useChapter : false,
-      useImages: raw ? raw.useImages !== false : true
+      useImages: raw ? raw.useImages !== false : true,
+      showNav: raw ? raw.showNav !== false : true
     };
   }
 
@@ -2030,6 +2031,10 @@
     const vision = visionEnabled();
     const useImages = S.qa.useImages !== false && vision;
     const qs = qaQuestions(ses);
+    const showNav = S.qa.showNav !== false;
+    const navToggle = '<button type="button" class="qa-nav-toggle" data-act="qa-toggle-nav" title="' +
+      (showNav ? '隐藏左侧问题导航' : '显示左侧问题导航') + '">' +
+      (showNav ? '◧ 隐藏导航' : '☰ 问题导航（' + qs.length + '）') + '</button>';
     const nav = qs.length
       ? qs.map((x, qi) => '<button type="button" class="qa-qnav-btn" data-act="qa-jump" data-i="' + x.i +
           '" title="' + esc(String(x.m.text || '').slice(0, 160)) + '"><span>Q' + (qi + 1) + '</span> ' +
@@ -2049,9 +2054,10 @@
       (vision ? '<label class="check"><input type="checkbox" id="qaUseImages"' + (useImages ? ' checked' : '') + '> 附上本节全部插图（多模态）</label>' : '') +
       '<label class="check"><input type="checkbox" id="qaUseChapter"' + (useChapter ? ' checked' : '') + '> 附上整章上下文（较长）</label></div>' +
       '<div class="qa-session-bar">' + tabs +
-        '<button type="button" class="qa-session-new" data-act="qa-new-session">＋ 新会话</button></div>' +
+        '<button type="button" class="qa-session-new" data-act="qa-new-session">＋ 新会话</button>' +
+        navToggle + '</div>' +
       '<div class="qa-shell">' +
-        '<div class="qa-nav"><div class="qa-nav-title">问题导航</div>' + nav + '</div>' +
+        (showNav ? '<div class="qa-nav"><div class="qa-nav-title">问题导航</div>' + nav + '</div>' : '') +
         '<div class="qa-main">' +
           '<div id="qaLog" class="md qa-log"></div>' +
           (vision ? '<div class="toolbar" style="margin-top:8px;margin-bottom:6px">' +
@@ -2083,7 +2089,7 @@
     saveArchive({ qa: {
       sessions: sessions, activeId: S.qa.activeId,
       useText: S.qa.useText !== false, useChapter: !!S.qa.useChapter,
-      useImages: S.qa.useImages !== false
+      useImages: S.qa.useImages !== false, showNav: S.qa.showNav !== false
     } });
   }
 
@@ -3339,6 +3345,11 @@
       const id = el.dataset.id;
       if (!id || id === S.qa.activeId) return;
       S.qa.activeId = id;
+      renderWork();
+    },
+    'qa-toggle-nav': () => {
+      S.qa.showNav = S.qa.showNav === false;
+      saveQaArchive();
       renderWork();
     },
     'qa-new-session': () => {
