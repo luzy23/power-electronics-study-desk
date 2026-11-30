@@ -776,3 +776,9 @@ html[data-theme=dark] .modal-head h2 { color: var(--ink); }
 .math-display { display: block; margin: 10px 0; overflow-x: auto; }
 .math-display .katex-display { margin: 0; }
 .math-inline { display: inline; }
+
+.qa-upload-preview { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.qa-upload-preview:empty { display: none; }
+.qa-upload-item { position: relative; width: 96px; height: 72px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel-soft); }
+.qa-upload-item img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.qa-upload-x { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border: 0; border-radius: 50%; background: rgba(15,23,42,.78); color: #fff; font-size: 12px; line-height: 20px; cursor: pointer; padding: 0; }

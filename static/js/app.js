@@ -709,7 +709,7 @@
     });
     cands.sort((a, b) => (Number(!!b.caption) - Number(!!a.caption)) || (b.area - a.area));
     const out = [];
-    const max = Math.max(1, Math.min(limit || VISION_IMAGE_MAX, 6));
+    const max = (limit === 0) ? Infinity : Math.max(1, Math.min(limit || VISION_IMAGE_MAX, 64));
     for (const c of cands) {
       if (out.length >= max) break;
       const url = await imageItemDataUrl(c.it);
@@ -856,9 +856,12 @@
       : (Array.isArray(last.content) ? last.content.filter(p => p.type === 'text').map(p => p.text || '').join('\n') : '');
     // 兼容性优先：只保留一个 text part，再接所有 image_url；
     // 部分 OpenAI 兼容网关只接受「一个 text + 若干 image」的 content 结构。
-    const labels = images.map((img, i) => img.caption
-      ? ('图 ' + (i + 1) + '（第 ' + img.page + ' 页）：' + img.caption)
-      : ('图 ' + (i + 1) + '（第 ' + img.page + ' 页）'));
+    const labels = images.map((img, i) => {
+      const where = img.page ? ('第 ' + img.page + ' 页') : '用户上传';
+      return img.caption
+        ? ('图 ' + (i + 1) + '（' + where + '）：' + img.caption)
+        : ('图 ' + (i + 1) + '（' + where + '）');
+    });
     const parts = [{
       type: 'text',
       text: text + '\n\n' + (hint || '【附图】请直接阅读下面的图片；看不清时明确说明缺少什么，不要凭空补全电路连接。') +
@@ -1094,8 +1097,9 @@
         : { first: '', msgs: [], display: [] };
       S.qa = (arch && arch.qa && arch.qa.display && arch.qa.display.length)
         ? { first: arch.qa.first || '', msgs: arch.qa.msgs || [], display: arch.qa.display,
-            useText: arch.qa.useText !== false, useChapter: !!arch.qa.useChapter, useImages: arch.qa.useImages !== false }
-        : { first: '', msgs: [], display: [], useText: true, useChapter: false, useImages: true };
+            useText: arch.qa.useText !== false, useChapter: !!arch.qa.useChapter, useImages: arch.qa.useImages !== false,
+            uploads: [], draft: '' }
+        : { first: '', msgs: [], display: [], useText: true, useChapter: false, useImages: true, uploads: [], draft: '' };
       S.drafts = Object.assign({ close: '', formula: '', cards: '', ask: '' }, (arch && arch.drafts) || {});
       S.probSolves = (arch && Array.isArray(arch.probSolves)) ? arch.probSolves.slice() : [];
       S.probAsk = { id: '', text: '' };
@@ -1942,8 +1946,32 @@
     U.renderMath(out);
   }
 
+  function readQaFile(file) {
+    return new Promise(resolve => {
+      if (!file || !/^image\//.test(file.type || '')) return resolve(null);
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result);
+      fr.onerror = () => resolve(null);
+      fr.readAsDataURL(file);
+    });
+  }
+
+  async function addQaUploads(files) {
+    if (!files || !files.length) return;
+    if (!S.qa) return;
+    S.qa.uploads = S.qa.uploads || [];
+    const remain = Math.max(0, 12 - S.qa.uploads.length);
+    const picked = Array.from(files).slice(0, remain);
+    for (const f of picked) {
+      const url = await readQaFile(f);
+      if (url) S.qa.uploads.push({ url, name: f.name || '上传图片' });
+    }
+    if (S.qa.uploads.length >= 12) toast('单次最多附 12 张上传图片', 2400);
+    renderWork();
+  }
+
   function renderFreeAsk() {
-    if (!S.qa) S.qa = { first: '', msgs: [], display: [], useText: true, useChapter: false, useImages: true };
+    if (!S.qa) S.qa = { first: '', msgs: [], display: [], useText: true, useChapter: false, useImages: true, uploads: [], draft: '' };
     const useText = S.qa.useText !== false;
     const useChapter = !!S.qa.useChapter;
     const vision = visionEnabled();
@@ -1954,10 +1982,19 @@
       '　·　问答按小节保存，切换小节后仍然保留</div>' +
       '<div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px">' +
       '<label class="check"><input type="checkbox" id="qaUseText"' + (useText ? ' checked' : '') + '> 附上本节原文（推荐，更准确）</label>' +
-      (vision ? '<label class="check"><input type="checkbox" id="qaUseImages"' + (useImages ? ' checked' : '') + '> 附上本节插图（多模态）</label>' : '') +
+      (vision ? '<label class="check"><input type="checkbox" id="qaUseImages"' + (useImages ? ' checked' : '') + '> 附上本节全部插图（多模态）</label>' : '') +
       '<label class="check"><input type="checkbox" id="qaUseChapter"' + (useChapter ? ' checked' : '') + '> 附上整章上下文（较长）</label></div>' +
+      (vision ? '<div class="toolbar" style="margin-top:-2px;margin-bottom:8px">' +
+        '<button class="btn small-btn" data-act="qa-pick-image" type="button">上传图片</button>' +
+        '<span class="tiny muted">可上传题目 / 电路截图；会与本节插图一起发给模型</span>' +
+        '<input id="qaUpload" type="file" accept="image/*" multiple hidden></div>' +
+        '<div id="qaUploadPreview" class="qa-upload-preview">' +
+          (S.qa.uploads || []).map((u, i) => '<div class="qa-upload-item">' +
+            '<img src="' + esc(u.url) + '" alt="上传图片 ' + (i + 1) + '">' +
+            '<button class="qa-upload-x" data-act="qa-remove-upload" data-i="' + i + '" type="button" title="移除">✕</button>' +
+            '</div>').join('') + '</div>' : '') +
       '<div id="qaLog" class="md" style="max-height:380px;overflow:auto;background:#fafbfc;border:1px solid var(--line);border-radius:8px;padding:10px"></div>' +
-      '<textarea class="textarea" id="qaInput" style="min-height:80px;margin-top:8px" placeholder="例如：为什么这里假设 CCM？如果进入 DCM，这个公式还成立吗？"></textarea>' +
+      '<textarea class="textarea" id="qaInput" style="min-height:80px;margin-top:8px" placeholder="例如：为什么这里假设 CCM？如果进入 DCM，这个公式还成立吗？">' + esc(S.qa.draft || '') + '</textarea>' +
       '<div class="toolbar"><button class="btn primary" data-act="run-qa">提问</button>' +
       '<button class="btn ghost" data-act="clear-qa">清空对话</button>' +
       '<span class="tiny muted">按 Enter 换行；点「提问」发送</span></div></div>';
@@ -1983,6 +2020,7 @@
     const q = ta ? ta.value.trim() : '';
     if (!q) { toast('先写一个问题'); return; }
     if (S.busy) { toast('正在生成，请稍候…'); return; }
+    S.qa.draft = q;
     const useText = $('#qaUseText') ? $('#qaUseText').checked : S.qa.useText !== false;
     const useChapter = $('#qaUseChapter') ? $('#qaUseChapter').checked : !!S.qa.useChapter;
     const useImages = visionEnabled() && (($('#qaUseImages') || {}).checked !== undefined ? !!$('#qaUseImages').checked : (S.qa.useImages !== false));
@@ -1993,6 +2031,7 @@
     S.busy = true;
     document.body.classList.add('generating');
     ta.value = '';
+    S.qa.draft = '';
     S.qa.display.push({ role: 'user', text: q });
     renderQaLog();
     const out = $('#qaLog');
@@ -2012,7 +2051,9 @@
       const ctx = Object.assign({}, ctxBase(), { question: q, text: '', chapterText: '' });
       if (useText && S.section) ctx.text = textForAI(await getSectionText(S.section.id));
       if (useChapter && S.chapter) ctx.chapterText = textForAI((await getChapterContext(S.chapter.id, 60000)) || '');
-      const qaImgs = useImages && S.section ? await collectSectionImages(S.section.id, 4) : [];
+      const sectionImgs = useImages && S.section ? await collectSectionImages(S.section.id, 0) : [];
+      const uploadedImgs = (S.qa.uploads || []).map(u => ({ url: u.url, page: null, caption: u.name || '用户上传' }));
+      const qaImgs = uploadedImgs.concat(sectionImgs);
       let messages;
       if (!S.qa.msgs.length) {
         const built = await PROMPTS.build('freeQa', ctx);
@@ -2042,6 +2083,7 @@
       else bubble.textContent = '（没有返回内容）';
       S.qa.msgs.push({ role: 'assistant', content: text });
       S.qa.display[S.qa.display.length - 1].text = text;
+      if (qaImgs.length) toast('已附 ' + qaImgs.length + ' 张图给模型' + (uploadedImgs.length ? '（上传 ' + uploadedImgs.length + ' 张）' : ''), 2200);
       saveQaArchive();
     } catch (err) {
       clearInterval(timer);
@@ -3205,8 +3247,13 @@
     },
     'run-ask': () => runAsk(),
     'run-qa': () => runFreeAsk(),
+    'qa-pick-image': () => { const f = $('#qaUpload'); if (f) f.click(); },
+    'qa-remove-upload': (el) => {
+      const i = parseInt(el.dataset.i, 10);
+      if (S.qa && S.qa.uploads && i >= 0) { S.qa.uploads.splice(i, 1); renderWork(); }
+    },
     'clear-qa': () => {
-      S.qa = { first: '', msgs: [], display: [], useText: S.qa ? S.qa.useText : true, useChapter: S.qa ? !!S.qa.useChapter : false, useImages: S.qa ? S.qa.useImages !== false : true };
+      S.qa = { first: '', msgs: [], display: [], useText: S.qa ? S.qa.useText : true, useChapter: S.qa ? !!S.qa.useChapter : false, useImages: S.qa ? S.qa.useImages !== false : true, uploads: [], draft: '' };
       saveQaArchive();
       renderWork();
     },
@@ -3955,6 +4002,8 @@
       if (e.target.id === 'qaUseText') { S.qa.useText = !!e.target.checked; saveQaArchive(); return; }
       if (e.target.id === 'qaUseChapter') { S.qa.useChapter = !!e.target.checked; saveQaArchive(); return; }
       if (e.target.id === 'qaUseImages') { S.qa.useImages = !!e.target.checked; saveQaArchive(); return; }
+      if (e.target.id === 'qaInput') { if (S.qa) S.qa.draft = e.target.value; return; }
+      if (e.target.id === 'qaUpload') { addQaUploads(e.target.files); e.target.value = ''; return; }
       if (e.target.dataset && e.target.dataset.thinkKey) {
         S.thinking[e.target.dataset.thinkKey] = !!e.target.checked;
         store.set('thinking', S.thinking);
@@ -4037,6 +4086,7 @@
 
     document.addEventListener('input', (e) => {
       const id = e.target && e.target.id;
+      if (id === 'qaInput') { if (S.qa) S.qa.draft = e.target.value; return; }
       if (id !== 'closeInput' && id !== 'formulaInput' && id !== 'cardsInput') return;
       clearTimeout(draftSaveTimer);
       draftSaveTimer = setTimeout(() => {
